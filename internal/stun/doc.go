@@ -70,4 +70,35 @@
 //     reflexive transport address learned during that session
 //
 //    - (TLS-over-TCP and DTLS-over-UDP will not be supported by this module)
+//
+//
+// Attributes
+//   Comprehension-required range (0x0000-0x7FFF):
+//     - 0x0000: Reserved
+//     - 0x0001: MAPPED-ADDRESS
+//     - 0x0002: Reserved; was RESPONSE-ADDRESS prior to [RFC5389]
+//     - 0x0003: Reserved; was CHANGE-REQUEST prior to [RFC5389]
+//     - 0x0004: Reserved; was SOURCE-ADDRESS prior to [RFC5389]
+//     - 0x0005: Reserved; was CHANGED-ADDRESS prior to [RFC5389]
+//     - 0x0006: USERNAME
+//     - 0x0007: Reserved; was PASSWORD prior to [RFC5389]
+//     - 0x0008: MESSAGE-INTEGRITY
+//     - 0x0009: ERROR-CODE
+//     - 0x000A: UNKNOWN-ATTRIBUTES
+//     - 0x000B: Reserved; was REFLECTED-FROM prior to [RFC5389]
+//     - 0x0014: REALM
+//     - 0x0015: NONCE
+//     - 0x0020: XOR-MAPPED-ADDRESS
+//
+//     - 0x001C: MESSAGE-INTEGRITY-SHA256
+//     - 0x001D: PASSWORD-ALGORITHM
+//     - 0x001E: USERHASH
+//
+//   Comprehension-optional range (0x8000-0xFFFF)
+//     - 0x8022: SOFTWARE
+//     - 0x8023: ALTERNATE-SERVER
+//     - 0x8028: FINGERPRINT
+//
+//     - 0x8002: PASSWORD-ALGORITHMS
+//     - 0x8003: ALTERNATE-DOMAIN
 package stun

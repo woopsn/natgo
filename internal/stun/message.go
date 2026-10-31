@@ -108,3 +108,50 @@ func Decode(buf []byte) (Message, error) {
 
 	return message, nil
 }
+
+// See rfc8489 14.2
+func (message *Message) GetMappedAddress() ([]byte, uint16, error) {
+	var attr *Attribute
+	for i := range message.Attributes {
+		if message.Attributes[i].Type == 0x0020 {
+			attr = &message.Attributes[i]
+			break
+		}
+	}
+
+	if attr == nil {
+		return nil, 0, nil
+	}
+
+	if len(attr.Value) < 4 {
+		return nil, 0, fmt.Errorf("stun: XOR-MAPPED-ADDRESS attribute has length %d", len(attr.Value))
+	}
+
+	family := attr.Value[1]
+	port := binary.BigEndian.Uint16(attr.Value[2:4]) ^ 0x2112
+
+	if (family == 0x01 && len(attr.Value) != 8) || (family == 0x02 && len(attr.Value) != 20) {
+		return nil, 0, fmt.Errorf("stun: XOR-MAPPED-ADDRESS attribute has invalid length (%d)", len(attr.Value))
+	}
+
+	var key []byte
+	var addr []byte
+
+	if family == 0x01 {
+		key = []byte{0x21, 0x12, 0xA4, 0x42}
+		addr = make([]byte, 4)
+	} else if (family == 0x02) {
+		key = append([]byte{0x21, 0x12, 0xA4, 0x42}, message.TransactionID[:]...)
+		addr = make([]byte, 16)
+	}
+
+	if key == nil {
+		return nil, 0, fmt.Errorf("stun: XOR-MAPPED-ADDRESS attribute has invalid family (%x)", family)
+	}
+
+	for i := range addr {
+		addr[i] = attr.Value[4+i] ^ key[i]
+	}
+
+	return addr, port, nil
+}
