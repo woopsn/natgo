@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net/netip"
 )
 
 type Message struct {
@@ -109,8 +110,28 @@ func Decode(buf []byte) (Message, error) {
 	return message, nil
 }
 
+func (message *Message) GetMappedAddress() (netip.AddrPort, error) {
+	buf, port, err := message.getMappedAddress()
+
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+
+	if buf == nil {
+		return netip.AddrPort{}, nil
+	}
+
+	ip, parsed := netip.AddrFromSlice(buf)
+
+	if !parsed {
+		return netip.AddrPort{}, fmt.Errorf("stun: invalid address attribute")
+	}
+
+	return netip.AddrPortFrom(ip, port), nil
+}
+
 // See rfc8489 14.2
-func (message *Message) GetMappedAddress() ([]byte, uint16, error) {
+func (message *Message) getMappedAddress() ([]byte, uint16, error) {
 	var attr *Attribute
 	for i := range message.Attributes {
 		if message.Attributes[i].Type == 0x0020 {
