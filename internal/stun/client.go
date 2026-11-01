@@ -12,6 +12,10 @@ type UDPClient struct {
 	Connection net.Conn
 }
 
+func NewUDPClient() UDPClient {
+	return UDPClient{}
+}
+
 func (client *UDPClient) Open() error {
 	conn, err := net.DialUDP("udp", nil, net.UDPAddrFromAddrPort(client.Server))
 	if err != nil {
