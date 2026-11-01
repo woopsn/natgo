@@ -1,15 +1,18 @@
 package stun
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"time"
 )
 
 type UDPClient struct {
 	Server     netip.AddrPort
 	Connection net.Conn
+	RTO        time.Duration // initial retransmission timeout (500ms if zero)
 }
 
 func NewUDPClient() UDPClient {
@@ -21,14 +24,17 @@ func (client *UDPClient) Open() error {
 	if err != nil {
 		return fmt.Errorf("stun: dial: %w", err)
 	}
-	conn.SetDeadline(time.Now().Add(2 * time.Second))
 
 	client.Connection = conn
 	return nil
 }
 
-func (client *UDPClient) Close() {
-	client.Connection.Close()
+func (client *UDPClient) Close() error {
+	if client.Connection == nil {
+		return nil
+	}
+
+	return client.Connection.Close()
 }
 
 func (client *UDPClient) SendMessage(message Message) error {
@@ -50,7 +56,6 @@ func (client *UDPClient) GetMessage() (Message, error) {
 
 	buf := make([]byte, 1500)
 
-	// TODO implement back off schedule
 	n, err := client.Connection.Read(buf)
 	if err != nil {
 		return Message{}, fmt.Errorf("stun: read: %w", err)
@@ -65,19 +70,48 @@ func (client *UDPClient) GetMessage() (Message, error) {
 }
 
 func (client *UDPClient) SendMessageAndReceive(message Message) (Message, error) {
-	err := client.SendMessage(message)
-	if err != nil {
-		return Message{}, fmt.Errorf("natgo: error sending binding request: %w", err)
+	rto := client.RTO
+	if rto == 0 {
+		rto = 500 * time.Millisecond
 	}
 
-	response, err := client.GetMessage()
-	if err != nil {
-		return Message{}, fmt.Errorf("natgo: error receiving message: %w", err)
+	wait := rto
+	rc := 7
+	rm := 16
+
+	tx := 0
+
+	for tx < rc {
+		err := client.SendMessage(message)
+		if err != nil {
+			return Message{}, fmt.Errorf("stun: error sending message: %w", err)
+		}
+
+		tx += 1
+
+		if tx < rc {
+			client.Connection.SetReadDeadline(time.Now().Add(wait))
+		} else {
+			// final deadline
+			client.Connection.SetReadDeadline(time.Now().Add(time.Duration(rm) * rto))
+		}
+
+		for {
+			response, err := client.GetMessage()
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				wait *= 2
+				break
+			} else if err != nil {
+				return Message{}, fmt.Errorf("stun: error receiving message: %w", err)
+			}
+
+			if response.TransactionID != message.TransactionID {
+				continue // ignore
+			}
+
+			return response, nil
+		}
 	}
 
-	if response.TransactionID != message.TransactionID {
-		// ignore
-	}
-
-	return response, nil
+	return Message{}, fmt.Errorf("stun: did not receive response")
 }
