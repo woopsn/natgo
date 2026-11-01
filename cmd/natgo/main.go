@@ -8,9 +8,7 @@ import (
 	"net"
 	"os"
 	"strings"
-)
 
-import (
 	"natgo/internal/stun"
 )
 
@@ -25,36 +23,31 @@ func main() {
 		addr, err := net.ResolveUDPAddr("udp4", s)
 		if err != nil {
 			log.Fatalf("natgo: error resolving udp address: %v", err)
-			os.Exit(1)
 		}
 
 		client := stun.NewUDPClient()
 		client.Server = addr.AddrPort()
-		client.Open()
+
+		err = client.Open()
+		if err != nil {
+			log.Fatalf("natgo: failed to open udp client: %v", err)
+		}
 
 		message := stun.NewBindingRequest()
-		err = client.SendMessage(message)
-		if err != nil {
-			log.Fatalf("natgo: error sending binding request: %v", err)
-			os.Exit(1)
-		}
+		response, err := client.SendMessageAndReceive(message)
 
-		response, err := client.GetMessage()
 		if err != nil {
-			log.Fatalf("natgo: error receiving message: %v", err)
-			os.Exit(1)
-		}
-
-		if response.TransactionID != message.TransactionID {
-			// ignore
+			client.Close()
+			log.Fatalf("natgo: transaction failed: %v", err)
 		}
 
 		mapped, err := response.GetMappedAddress()
 		if err != nil {
+			client.Close()
 			log.Fatalf("natgo: error reading mapped address: %v", err)
-			os.Exit(1)
 		}
 
 		fmt.Printf("%s: %v\n", s, mapped)
+		client.Close()
 	}
 }
