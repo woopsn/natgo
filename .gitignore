@@ -1,2 +1,6 @@
 /natgo
 /dist/
+
+# editor backup and lock files
+.#*
+*~
