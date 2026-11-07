@@ -14,12 +14,17 @@ type Message struct {
 	MagicCookie   uint32
 	TransactionID [12]uint8
 	Attributes    []Attribute
+
+	// off-wire metadata
+	Peer netip.AddrPort
 }
 
 type Attribute struct {
 	Type  uint16
 	Value []byte
 }
+
+var ErrInvalidMessage = errors.New("stun: invalid message")
 
 // NewBindingRequest returns Binding Message with no attributes
 func NewBindingRequest() Message {
@@ -61,11 +66,11 @@ func (message *Message) Encode() []byte {
 	return buf
 }
 
-func Decode(buf []byte) (Message, error) {
+func DecodeHeader(buf []byte) (Message, error) {
 	var message Message
 
 	if len(buf) < 20 {
-		return message, fmt.Errorf("stun: incomplete header")
+		return message, fmt.Errorf("%w", ErrInvalidMessage)
 	}
 
 	message.Type = binary.BigEndian.Uint16(buf[0:2])
@@ -73,20 +78,30 @@ func Decode(buf []byte) (Message, error) {
 	message.MagicCookie = binary.BigEndian.Uint32(buf[4:8])
 	copy(message.TransactionID[:], buf[8:20])
 
+	return message, nil
+}
+
+func Decode(buf []byte) (Message, error) {
+	message, err := DecodeHeader(buf)
+
+	if err != nil {
+		return message, err
+	}
+
 	if (message.Type & 0xC000) != 0 {
-		return message, fmt.Errorf("stun: invalid type %x", message.Type)
+		return message, fmt.Errorf("%w: invalid type %x", ErrInvalidMessage, message.Type)
 	}
 
 	if message.MagicCookie != 0x2112A442 {
-		return message, fmt.Errorf("stun: bad magic cookie %x", message.MagicCookie)
+		return message, fmt.Errorf("%w: bad magic cookie %x", ErrInvalidMessage, message.MagicCookie)
 	}
 
 	if (message.Length & 0x000000003) != 0 {
-		return message, fmt.Errorf("stun: message length %d is unpadded", message.Length)
+		return message, fmt.Errorf("%w: message length %d is unpadded", ErrInvalidMessage, message.Length)
 	}
 
 	if 20+int(message.Length) != len(buf) {
-		return message, fmt.Errorf("stun: message length mismatch (%d vs %d)", message.Length, len(buf))
+		return message, fmt.Errorf("%w: message length mismatch (%d vs %d)", ErrInvalidMessage, message.Length, len(buf))
 	}
 
 	data := buf[20:]
@@ -97,7 +112,7 @@ func Decode(buf []byte) (Message, error) {
 		paddedAttrLen := (l + 3) &^ 3
 
 		if len(data) < 4+paddedAttrLen {
-			return message, errors.New("stun: message not long enough for attribute")
+			return message, fmt.Errorf("%w: message not long enough for attribute", ErrInvalidMessage)
 		}
 
 		attribute := Attribute{Type: t, Value: data[4 : 4+l]}

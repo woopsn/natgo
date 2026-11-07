@@ -4,27 +4,52 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/netip"
 	"strings"
 )
 
-func CheckBinding(servers string) {
-	client := NewUDPClient()
-	client.Open()
+func CheckBinding(network string, servers string) {
+	var client Client
+
+	switch network {
+	case "tcp":
+		c := NewTCPClient()
+		client = &c
+	case "udp":
+		c := NewUDPClient()
+		client = &c
+	}
 
 	for _, s := range strings.Split(servers, ",") {
-		addr, err := net.ResolveUDPAddr("udp4", s)
-		if err != nil {
-			log.Fatalf("natgo: error resolving udp address: %v", err)
+		var addr netip.AddrPort
+		var err error
+
+		switch network {
+		case "tcp":
+			taddr, err := net.ResolveTCPAddr("tcp", s)
+			if err != nil {
+				log.Fatalf("natgo: failed to resolve tcp address: %v", err)
+			}
+
+			addr = taddr.AddrPort()
+		case "udp":
+			uaddr, err := net.ResolveUDPAddr("udp4", s)
+			if err != nil {
+				log.Fatalf("natgo: failed to resolve udp address: %v", err)
+			}
+
+			addr = uaddr.AddrPort()
 		}
 
-		server := addr.AddrPort()
-
+		err = client.Open(addr)
 		if err != nil {
-			log.Fatalf("natgo: failed to open udp client: %v", err)
+			log.Fatalf("netgo: failed to open client: %v", err)
 		}
 
 		message := NewBindingRequest()
-		response, _, err := client.SendMessageAndReceive(server, message)
+		message.Peer = addr
+
+		response, err := client.SendMessageAndReceive(message)
 
 		if err != nil {
 			client.Close()

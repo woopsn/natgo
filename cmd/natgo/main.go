@@ -9,20 +9,29 @@ import (
 )
 
 func main() {
-	servers := flag.String(
-		"servers", "stun.l.google.com:19302,stun.cloudflare.com:3478",
-		"comma-separated STUN servers",
+	network := flag.String(
+		"network", "udp", "check transport mode (udp or tcp)",
 	)
 
 	check := flag.String(
 		"check", "binding", "check to run",
 	)
 
+	servers := flag.String(
+		"servers", "", "comma-separated STUN servers",
+	)
+
 	flag.Parse()
+
+	if *servers == "" && *network == "tcp" {
+		*servers = "stun.nextcloud.com:443,stun.signalwire.com:3478"
+	} else if *servers == "" && *network == "udp" {
+		*servers = "stun.l.google.com:19302,stun.cloudflare.com:3478"
+	}
 
 	switch *check {
 	case "binding":
-		stun.CheckBinding(*servers)
+		stun.CheckBinding(*network, *servers)
 
 	default:
 		log.Fatalf("unsupported check %s", *check)
