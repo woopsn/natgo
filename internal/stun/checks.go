@@ -2,22 +2,21 @@ package stun
 
 import (
 	"fmt"
-	"log"
 	"net"
 	"net/netip"
 	"strings"
 )
 
-func CheckBinding(network string, servers string) {
+func CheckBinding(network string, servers string) error {
 	var client Client
 
 	switch network {
 	case "tcp":
-		c := NewTCPClient()
-		client = &c
+		client = NewTCPClient()
 	case "udp":
-		c := NewUDPClient()
-		client = &c
+		client = NewUDPClient()
+	default:
+		return fmt.Errorf("stun: unknown network %s", network)
 	}
 
 	for _, s := range strings.Split(servers, ",") {
@@ -28,42 +27,39 @@ func CheckBinding(network string, servers string) {
 		case "tcp":
 			taddr, err := net.ResolveTCPAddr("tcp", s)
 			if err != nil {
-				log.Fatalf("natgo: failed to resolve tcp address: %v", err)
+				return fmt.Errorf("natgo: failed to resolve tcp address: %w", err)
 			}
 
 			addr = taddr.AddrPort()
 		case "udp":
 			uaddr, err := net.ResolveUDPAddr("udp4", s)
 			if err != nil {
-				log.Fatalf("natgo: failed to resolve udp address: %v", err)
+				fmt.Errorf("natgo: failed to resolve udp address: %w", err)
 			}
 
 			addr = uaddr.AddrPort()
 		}
 
-		err = client.Open(addr)
-		if err != nil {
-			log.Fatalf("netgo: failed to open client: %v", err)
+		if err = client.Open(addr); err != nil {
+			return err
 		}
+		defer client.Close()
 
 		message := NewBindingRequest()
 		message.Peer = addr
 
 		response, err := client.SendMessageAndReceive(message)
-
 		if err != nil {
-			client.Close()
-			log.Fatalf("natgo: transaction failed: %v", err)
+			return err
 		}
 
 		mapped, err := response.GetMappedAddress()
 		if err != nil {
-			client.Close()
-			log.Fatalf("natgo: error reading mapped address: %v", err)
+			return err
 		}
 
 		fmt.Printf("%-30s %v\n", s, mapped)
 	}
 
-	client.Close()
+	return nil
 }

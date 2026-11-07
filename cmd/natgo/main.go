@@ -29,11 +29,17 @@ func main() {
 		*servers = "stun.l.google.com:19302,stun.cloudflare.com:3478"
 	}
 
+	var err error
+
 	switch *check {
 	case "binding":
-		stun.CheckBinding(*network, *servers)
+		err = stun.CheckBinding(*network, *servers)
 
 	default:
 		log.Fatalf("unsupported check %s", *check)
+	}
+
+	if err != nil {
+		log.Fatalf("%v", err)
 	}
 }
