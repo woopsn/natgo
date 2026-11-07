@@ -19,22 +19,26 @@ func CheckBinding(network string, servers string) error {
 		return fmt.Errorf("stun: unknown network %s", network)
 	}
 
+	defer client.Close()
+
 	for _, s := range strings.Split(servers, ",") {
 		var addr netip.AddrPort
 		var err error
 
 		switch network {
 		case "tcp":
-			taddr, err := net.ResolveTCPAddr("tcp", s)
+			var taddr *net.TCPAddr
+			taddr, err = net.ResolveTCPAddr("tcp", s)
 			if err != nil {
-				return fmt.Errorf("natgo: failed to resolve tcp address: %w", err)
+				return fmt.Errorf("stun: failed to resolve tcp address: %w", err)
 			}
 
 			addr = taddr.AddrPort()
 		case "udp":
-			uaddr, err := net.ResolveUDPAddr("udp4", s)
+			var uaddr *net.UDPAddr
+			uaddr, err = net.ResolveUDPAddr("udp4", s)
 			if err != nil {
-				fmt.Errorf("natgo: failed to resolve udp address: %w", err)
+				return fmt.Errorf("stun: failed to resolve udp address: %w", err)
 			}
 
 			addr = uaddr.AddrPort()
@@ -43,7 +47,6 @@ func CheckBinding(network string, servers string) error {
 		if err = client.Open(addr); err != nil {
 			return err
 		}
-		defer client.Close()
 
 		message := NewBindingRequest()
 		message.Peer = addr
@@ -53,7 +56,7 @@ func CheckBinding(network string, servers string) error {
 			return err
 		}
 
-		mapped, err := response.GetMappedAddress()
+		mapped, err := response.MappedAddress()
 		if err != nil {
 			return err
 		}

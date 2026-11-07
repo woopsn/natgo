@@ -3,7 +3,6 @@ package stun
 import (
 	"errors"
 	"fmt"
-	"golang.org/x/sys/unix"
 	"io"
 	"net"
 	"net/netip"
@@ -11,6 +10,8 @@ import (
 	"slices"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 type TCPClient struct {
@@ -19,8 +20,8 @@ type TCPClient struct {
 	LocalPort  uint16
 }
 
-func NewTCPClient() TCPClient {
-	return TCPClient{LocalPort: 9298}
+func NewTCPClient() *TCPClient {
+	return &TCPClient{LocalPort: 9298}
 }
 
 func (client *TCPClient) Open(addr netip.AddrPort) error {
@@ -73,7 +74,7 @@ func (client *TCPClient) Close() error {
 
 func (client *TCPClient) SendMessage(message Message) error {
 	if client.Connection == nil {
-		return fmt.Errorf("stun: client must open connection")
+		return errors.New("stun: client must open connection")
 	}
 
 	data := message.Encode()
@@ -88,10 +89,10 @@ func (client *TCPClient) SendMessage(message Message) error {
 
 func (client *TCPClient) ReceiveMessage() (Message, error) {
 	if client.Connection == nil {
-		return Message{}, fmt.Errorf("stun: client must open connection")
+		return Message{}, errors.New("stun: client must open connection")
 	}
 
-	header := make([]byte, 20)
+	header := make([]byte, headerSize)
 
 	_, err := io.ReadFull(client.Connection, header)
 	if err != nil {
@@ -133,7 +134,9 @@ func (client *TCPClient) SendMessageAndReceive(message Message) (Message, error)
 		ti = 39500 * time.Millisecond
 	}
 
-	client.Connection.SetReadDeadline(time.Now().Add(ti))
+	if err := client.Connection.SetReadDeadline(time.Now().Add(ti)); err != nil {
+		return Message{}, fmt.Errorf("stun: failed to set socket timeout: %w", err)
+	}
 
 	response, err := client.ReceiveMessage()
 	if errors.Is(err, os.ErrDeadlineExceeded) {
@@ -143,7 +146,7 @@ func (client *TCPClient) SendMessageAndReceive(message Message) (Message, error)
 	}
 
 	if response.TransactionID != message.TransactionID {
-		return Message{}, fmt.Errorf("stun: transaction id mismatch")
+		return Message{}, errors.New("stun: transaction id mismatch")
 	}
 
 	return response, nil

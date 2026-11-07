@@ -25,7 +25,7 @@
 //	- value
 //
 // STUN server response attributes for Binding probe
-//   - XOR-MAPPED-ADRESS
+//   - XOR-MAPPED-ADDRESS
 //     = reflexive transport address, ip:port of the outermost NAT
 //     (xor with magic cookie prevents NAT/ALGs from corrupting the value)
 //
@@ -54,7 +54,7 @@
 //	  - the Binding method with no authentication does not require attributes
 //	  - requests should include the SOFTWARE attribute however
 //	  - requests over UDP should be less than the path MTU when known,
-//	   or smaller than smaller 576 (IPv4) / 1280 (IPv6) bytes
+//	   or smaller than 576 (IPv4) / 1280 (IPv6) bytes
 //	  - clients should limit themselves to 10 outstanding requests
 //	  - UDP retransmission should begin at >= 500ms and then use interval doubling
 //	   (Karn's algorithm for the initial retransmission timeout is recommended)

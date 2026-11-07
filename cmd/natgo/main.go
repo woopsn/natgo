@@ -40,6 +40,6 @@ func main() {
 	}
 
 	if err != nil {
-		log.Fatalf("%v", err)
+		log.Fatalf(err)
 	}
 }

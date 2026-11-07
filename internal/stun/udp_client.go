@@ -14,8 +14,8 @@ type UDPClient struct {
 	RTO        time.Duration // initial retransmission timeout (500ms if zero)
 }
 
-func NewUDPClient() UDPClient {
-	return UDPClient{}
+func NewUDPClient() *UDPClient {
+	return &UDPClient{}
 }
 
 func (client *UDPClient) Open(addr netip.AddrPort) error {
@@ -47,7 +47,7 @@ func (client *UDPClient) Close() error {
 
 func (client *UDPClient) SendMessage(message Message) error {
 	if client.Connection == nil {
-		return fmt.Errorf("stun: client must open connection")
+		return errors.New("stun: client must open connection")
 	}
 
 	if _, err := client.Connection.WriteToUDPAddrPort(message.Encode(), message.Peer); err != nil {
@@ -59,7 +59,7 @@ func (client *UDPClient) SendMessage(message Message) error {
 
 func (client *UDPClient) ReceiveMessage() (Message, error) {
 	if client.Connection == nil {
-		return Message{}, fmt.Errorf("stun: client must open connection")
+		return Message{}, errors.New("stun: client must open connection")
 	}
 
 	buf := make([]byte, 1500)
@@ -89,21 +89,21 @@ func (client *UDPClient) SendMessageAndReceive(message Message) (Message, error)
 	rc := 7
 	rm := 16
 
-	tx := 0
-
-	for tx < rc {
+	for tx := 1; tx <= rc; tx++ {
 		err := client.SendMessage(message)
 		if err != nil {
-			return Message{}, fmt.Errorf("stun: error sending message: %w", err)
+			return Message{}, err
 		}
 
-		tx += 1
-
 		if tx < rc {
-			client.Connection.SetReadDeadline(time.Now().Add(wait))
+			err = client.Connection.SetReadDeadline(time.Now().Add(wait))
 		} else {
 			// final deadline
-			client.Connection.SetReadDeadline(time.Now().Add(time.Duration(rm) * rto))
+			err = client.Connection.SetReadDeadline(time.Now().Add(time.Duration(rm) * rto))
+		}
+
+		if err != nil {
+			return Message{}, fmt.Errorf("stun: failed to set socket timeout: %w", err)
 		}
 
 		for {
@@ -125,5 +125,5 @@ func (client *UDPClient) SendMessageAndReceive(message Message) (Message, error)
 		}
 	}
 
-	return Message{}, fmt.Errorf("stun: did not receive response")
+	return Message{}, errors.New("stun: did not receive response")
 }
