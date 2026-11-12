@@ -4,10 +4,9 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"strings"
 )
 
-func CheckBinding(network string, servers string) error {
+func CheckBinding(network string, servers []string) ([]netip.AddrPort, error) {
 	var client Client
 
 	switch network {
@@ -16,12 +15,14 @@ func CheckBinding(network string, servers string) error {
 	case "udp":
 		client = NewUDPClient()
 	default:
-		return fmt.Errorf("stun: unknown network %s", network)
+		return nil, fmt.Errorf("stun: unknown network %s", network)
 	}
 
 	defer client.Close()
 
-	for _, s := range strings.Split(servers, ",") {
+	var bindings []netip.AddrPort
+
+	for _, s := range servers {
 		var addr netip.AddrPort
 		var err error
 
@@ -30,7 +31,7 @@ func CheckBinding(network string, servers string) error {
 			var taddr *net.TCPAddr
 			taddr, err = net.ResolveTCPAddr("tcp", s)
 			if err != nil {
-				return fmt.Errorf("stun: failed to resolve tcp address: %w", err)
+				return nil, fmt.Errorf("stun: failed to resolve tcp address: %w", err)
 			}
 
 			addr = taddr.AddrPort()
@@ -38,14 +39,14 @@ func CheckBinding(network string, servers string) error {
 			var uaddr *net.UDPAddr
 			uaddr, err = net.ResolveUDPAddr("udp4", s)
 			if err != nil {
-				return fmt.Errorf("stun: failed to resolve udp address: %w", err)
+				return nil, fmt.Errorf("stun: failed to resolve udp address: %w", err)
 			}
 
 			addr = uaddr.AddrPort()
 		}
 
 		if err = client.Open(addr); err != nil {
-			return err
+			return nil, err
 		}
 
 		message := NewBindingRequest()
@@ -53,16 +54,16 @@ func CheckBinding(network string, servers string) error {
 
 		response, err := client.SendMessageAndReceive(message)
 		if err != nil {
-			return err
+			return nil, err
 		}
 
 		mapped, err := response.MappedAddress()
 		if err != nil {
-			return err
+			return nil, err
 		}
 
-		fmt.Printf("%-30s %v\n", s, mapped)
+		bindings = append(bindings, mapped)
 	}
 
-	return nil
+	return bindings, nil
 }

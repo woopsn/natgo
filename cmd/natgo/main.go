@@ -3,7 +3,10 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log"
+	"net/netip"
+	"strings"
 
 	"natgo/internal/stun"
 )
@@ -17,29 +20,39 @@ func main() {
 		"check", "binding", "check to run",
 	)
 
-	servers := flag.String(
+	serverOpts := flag.String(
 		"servers", "", "comma-separated STUN servers",
 	)
 
 	flag.Parse()
 
-	if *servers == "" && *network == "tcp" {
-		*servers = "stun.nextcloud.com:443,stun.signalwire.com:3478"
-	} else if *servers == "" && *network == "udp" {
-		*servers = "stun.l.google.com:19302,stun.cloudflare.com:3478"
+	if *serverOpts == "" && *network == "tcp" {
+		*serverOpts = "stun.nextcloud.com:443,stun.signalwire.com:3478"
+	} else if *serverOpts == "" && *network == "udp" {
+		*serverOpts = "stun.l.google.com:19302,stun.cloudflare.com:3478"
 	}
+
+	servers := strings.Split(*serverOpts, ",")
 
 	var err error
 
 	switch *check {
 	case "binding":
-		err = stun.CheckBinding(*network, *servers)
+		var bindings []netip.AddrPort
+		bindings, err = stun.CheckBinding(*network, servers)
+		if err != nil {
+			break
+		}
+
+		for i, binding := range bindings {
+			fmt.Printf("%-30s %v\n", servers[i], binding)
+		}
 
 	default:
 		log.Fatalf("unsupported check %s", *check)
 	}
 
 	if err != nil {
-		log.Fatalf(err)
+		log.Fatal(err)
 	}
 }
