@@ -51,7 +51,7 @@ func bindingSuccess(req Message, from netip.AddrPort) []byte {
 }
 
 // xorMappedAddress encodes addr as an XOR-MAPPED-ADDRESS attribute, the
-// inverse of GetMappedAddress.
+// inverse of MappedAddress.
 func xorMappedAddress(addr netip.AddrPort, id [12]byte) Attribute {
 	key := append([]byte{0x21, 0x12, 0xA4, 0x42}, id[:]...)
 	ip := addr.Addr().Unmap().AsSlice()
@@ -69,11 +69,12 @@ func xorMappedAddress(addr netip.AddrPort, id [12]byte) Attribute {
 	return Attribute{0x0020, v}
 }
 
-// openClient opens a UDPClient and closes it when the test ends.
+// openClient opens a UDPClient and closes it when the test ends. The UDP
+// socket is unconnected, so Open ignores its address.
 func openClient(t *testing.T, rto time.Duration) *UDPClient {
 	t.Helper()
 	client := &UDPClient{RTO: rto}
-	if err := client.Open(); err != nil {
+	if err := client.Open(netip.AddrPort{}); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	t.Cleanup(func() { client.Close() })
@@ -86,6 +87,13 @@ func countRequests(n *atomic.Int32, handle func(Message, netip.AddrPort) []byte)
 		n.Add(1)
 		return handle(req, from)
 	}
+}
+
+// bindingRequest returns a new Binding request addressed to peer.
+func bindingRequest(peer netip.AddrPort) Message {
+	m := NewBindingRequest()
+	m.Peer = peer
+	return m
 }
 
 func drop(Message, netip.AddrPort) []byte { return nil }
@@ -103,13 +111,13 @@ func TestUDPClient(t *testing.T) {
 	})
 
 	client := openClient(t, 0) // default RTO
-	req := NewBindingRequest()
-	resp, from, err := client.SendMessageAndReceive(server, req)
+	req := bindingRequest(server)
+	resp, err := client.SendMessageAndReceive(req)
 	if err != nil {
 		t.Fatalf("SendMessageAndReceive: %v", err)
 	}
-	if from != server {
-		t.Errorf("response from %v, want %v", from, server)
+	if resp.Peer != server {
+		t.Errorf("response Peer = %v, want %v", resp.Peer, server)
 	}
 	if resp.Type != 0x0101 {
 		t.Errorf("response type = %#06x, want 0x0101", resp.Type)
@@ -118,14 +126,47 @@ func TestUDPClient(t *testing.T) {
 		t.Errorf("transaction ID = % x, want % x", resp.TransactionID, req.TransactionID)
 	}
 
-	got, err := resp.GetMappedAddress()
+	got, err := resp.MappedAddress()
 	if err != nil {
-		t.Fatalf("GetMappedAddress: %v", err)
+		t.Fatalf("MappedAddress: %v", err)
 	}
 	// On loopback there's no NAT, so the mapped address is the client's own
 	// socket.
 	if want := <-seen; got != want {
 		t.Errorf("mapped address = %v, want %v", got, want)
+	}
+}
+
+// TestUDPClientSendReceive drives SendMessage and ReceiveMessage directly:
+// the request goes to message.Peer, and the response's Peer is set to the
+// address it came from.
+func TestUDPClientSendReceive(t *testing.T) {
+	server := startServer(t, bindingSuccess)
+	client := openClient(t, 0)
+	client.Connection.SetReadDeadline(time.Now().Add(2 * time.Second))
+
+	req := bindingRequest(server)
+	if err := client.SendMessage(req); err != nil {
+		t.Fatalf("SendMessage: %v", err)
+	}
+	resp, err := client.ReceiveMessage()
+	if err != nil {
+		t.Fatalf("ReceiveMessage: %v", err)
+	}
+	if resp.Peer != server {
+		t.Errorf("response Peer = %v, want %v", resp.Peer, server)
+	}
+	if resp.TransactionID != req.TransactionID {
+		t.Errorf("transaction ID = % x, want % x", resp.TransactionID, req.TransactionID)
+	}
+}
+
+// TestUDPClientNoPeer checks that sending a message with no Peer fails
+// rather than going somewhere unexpected.
+func TestUDPClientNoPeer(t *testing.T) {
+	client := openClient(t, 0)
+	if err := client.SendMessage(NewBindingRequest()); err == nil {
+		t.Error("SendMessage with zero Peer returned no error")
 	}
 }
 
@@ -135,13 +176,14 @@ func TestUDPClientSharedSocket(t *testing.T) {
 	client := openClient(t, 0)
 	var mapped []netip.AddrPort
 	for _, server := range []netip.AddrPort{startServer(t, bindingSuccess), startServer(t, bindingSuccess)} {
-		resp, _, err := client.SendMessageAndReceive(server, NewBindingRequest())
+		req := bindingRequest(server)
+		resp, err := client.SendMessageAndReceive(req)
 		if err != nil {
 			t.Fatalf("SendMessageAndReceive(%v): %v", server, err)
 		}
-		addr, err := resp.GetMappedAddress()
+		addr, err := resp.MappedAddress()
 		if err != nil {
-			t.Fatalf("GetMappedAddress: %v", err)
+			t.Fatalf("MappedAddress: %v", err)
 		}
 		mapped = append(mapped, addr)
 	}
@@ -163,8 +205,8 @@ func TestUDPClientRetransmit(t *testing.T) {
 	}))
 
 	client := openClient(t, 50*time.Millisecond)
-	req := NewBindingRequest()
-	resp, _, err := client.SendMessageAndReceive(server, req)
+	req := bindingRequest(server)
+	resp, err := client.SendMessageAndReceive(req)
 	if err != nil {
 		t.Fatalf("SendMessageAndReceive: %v", err)
 	}
@@ -186,7 +228,7 @@ func TestUDPClientNoResponse(t *testing.T) {
 	// Waits total 5+10+20+40+80+160ms between sends, then 16x5ms after the
 	// last: 395ms.
 	client := openClient(t, 5*time.Millisecond)
-	if _, _, err := client.SendMessageAndReceive(server, NewBindingRequest()); err == nil {
+	if _, err := client.SendMessageAndReceive(bindingRequest(server)); err == nil {
 		t.Error("SendMessageAndReceive returned no error")
 	}
 	if got := n.Load(); got != 7 {
@@ -208,8 +250,8 @@ func TestUDPClientMismatchedTransactionID(t *testing.T) {
 	}))
 
 	client := openClient(t, 50*time.Millisecond)
-	req := NewBindingRequest()
-	resp, _, err := client.SendMessageAndReceive(server, req)
+	req := bindingRequest(server)
+	resp, err := client.SendMessageAndReceive(req)
 	if err != nil {
 		t.Fatalf("SendMessageAndReceive: %v", err)
 	}
@@ -218,19 +260,64 @@ func TestUDPClientMismatchedTransactionID(t *testing.T) {
 	}
 }
 
+// TestUDPClientGarbageResponse sends a packet that isn't STUN, from another
+// socket, just ahead of the real response. The client should discard it and
+// accept the real response without retransmitting (rfc8489 6.3).
 func TestUDPClientGarbageResponse(t *testing.T) {
 	t.Parallel()
-	server := startServer(t, func(Message, netip.AddrPort) []byte { return []byte("hello") })
+	stray, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { stray.Close() })
+
+	var n atomic.Int32
+	server := startServer(t, countRequests(&n, func(req Message, from netip.AddrPort) []byte {
+		stray.WriteToUDPAddrPort([]byte("hello"), from)
+		return bindingSuccess(req, from)
+	}))
+
+	client := openClient(t, 0)
+	req := bindingRequest(server)
+	resp, err := client.SendMessageAndReceive(req)
+	if err != nil {
+		t.Fatalf("SendMessageAndReceive: %v", err)
+	}
+	if resp.Peer != server {
+		t.Errorf("response Peer = %v, want %v", resp.Peer, server)
+	}
+	if got := n.Load(); got != 1 {
+		t.Errorf("server received %d requests, want 1", got)
+	}
+}
+
+// TestUDPClientOnlyGarbage answers every request with a packet that isn't
+// STUN. The client should keep discarding them and give up after Rc = 7
+// transmissions, as if there were no response.
+func TestUDPClientOnlyGarbage(t *testing.T) {
+	t.Parallel()
+	var n atomic.Int32
+	server := startServer(t, countRequests(&n, func(Message, netip.AddrPort) []byte { return []byte("hello") }))
+
 	client := openClient(t, 5*time.Millisecond)
-	if _, _, err := client.SendMessageAndReceive(server, NewBindingRequest()); err == nil {
+	if _, err := client.SendMessageAndReceive(bindingRequest(server)); err == nil {
 		t.Error("SendMessageAndReceive returned no error")
+	}
+	if got := n.Load(); got != 7 {
+		t.Errorf("server received %d requests, want 7", got)
 	}
 }
 
 func TestUDPClientNotOpen(t *testing.T) {
 	var client UDPClient
 	server := netip.MustParseAddrPort("127.0.0.1:3478")
-	if _, _, err := client.SendMessageAndReceive(server, NewBindingRequest()); err == nil {
+	if err := client.SendMessage(bindingRequest(server)); err == nil {
+		t.Error("SendMessage returned no error")
+	}
+	if _, err := client.ReceiveMessage(); err == nil {
+		t.Error("ReceiveMessage returned no error")
+	}
+	if _, err := client.SendMessageAndReceive(bindingRequest(server)); err == nil {
 		t.Error("SendMessageAndReceive returned no error")
 	}
 	if err := client.Close(); err != nil {

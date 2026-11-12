@@ -177,7 +177,55 @@ func TestDecodeErrors(t *testing.T) {
 	}
 }
 
-func TestGetMappedAddress(t *testing.T) {
+// TestDecodeHeader checks that DecodeHeader parses the header fields without
+// validating them or looking at the body, which Decode rejects.
+func TestDecodeHeader(t *testing.T) {
+	b := []byte{
+		0xC1, 0x01, 0x00, 0x05, // top bits set, unpadded length
+		0xde, 0xad, 0xbe, 0xef, // wrong magic cookie
+		1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+		0xff, // trailing byte, length mismatch
+	}
+	got, err := DecodeHeader(b)
+	if err != nil {
+		t.Fatalf("DecodeHeader: %v", err)
+	}
+	wantID := [12]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
+	if got.Type != 0xC101 || got.Length != 5 || got.MagicCookie != 0xdeadbeef || got.TransactionID != wantID {
+		t.Errorf("header = {%#06x %d %#x % x}, want {0xc101 5 0xdeadbeef % x}",
+			got.Type, got.Length, got.MagicCookie, got.TransactionID, wantID)
+	}
+	if got.Attributes != nil {
+		t.Errorf("attributes = %+v, want none", got.Attributes)
+	}
+
+	if _, err := DecodeHeader(b[:19]); err == nil {
+		t.Error("DecodeHeader of 19 bytes returned no error")
+	}
+}
+
+// TestPeerOffWire checks that Peer is metadata only: Encode ignores it and
+// Decode leaves it unset.
+func TestPeerOffWire(t *testing.T) {
+	m := NewBindingRequest()
+	m.AppendAttribute(Attribute{0x8022, []byte("natgo")})
+	want := m.Encode()
+
+	m.Peer = netip.MustParseAddrPort("192.0.2.1:3478")
+	if got := m.Encode(); !bytes.Equal(got, want) {
+		t.Errorf("Encode with Peer = % x, want % x", got, want)
+	}
+
+	got, err := Decode(want)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	if got.Peer.IsValid() {
+		t.Errorf("decoded Peer = %v, want unset", got.Peer)
+	}
+}
+
+func TestMappedAddress(t *testing.T) {
 	// Transaction ID shared by the RFC 5769 sample responses; IPv6 addresses
 	// are XORed with it as well as the magic cookie.
 	rfcID := [12]byte{0xb7, 0xe7, 0xa7, 0x01, 0xbc, 0x34, 0xd6, 0x86, 0xfa, 0x87, 0xdf, 0xae}
@@ -210,12 +258,12 @@ func TestGetMappedAddress(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			m := Message{TransactionID: rfcID, Attributes: tt.attrs}
-			got, err := m.GetMappedAddress()
+			got, err := m.MappedAddress()
 			if (err != nil) != tt.wantErr {
-				t.Fatalf("GetMappedAddress() error = %v, wantErr %v", err, tt.wantErr)
+				t.Fatalf("MappedAddress() error = %v, wantErr %v", err, tt.wantErr)
 			}
 			if got != tt.want {
-				t.Errorf("GetMappedAddress() = %v, want %v", got, tt.want)
+				t.Errorf("MappedAddress() = %v, want %v", got, tt.want)
 			}
 		})
 	}
