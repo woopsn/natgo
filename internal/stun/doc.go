@@ -1,5 +1,5 @@
-// Package stun is a minimal STUN client (RFC 5389 / RFC 5780): Binding
-// requests, XOR-MAPPED-ADDRESS, OTHER-ADDRESS and CHANGE-REQUEST.
+// Package stun is a minimal STUN client (RFC 5389): Binding requests and
+// XOR-MAPPED-ADDRESS.
 //
 // RFC 8489 notes:
 //   - https://www.rfc-editor.org/info/rfc8489/
