@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/netip"
 	"strings"
 
@@ -34,18 +35,52 @@ func main() {
 
 	servers := strings.Split(*serverOpts, ",")
 
+	var client stun.Client
+
+	switch *network {
+	case "tcp":
+		client = stun.NewTCPClient()
+	case "udp":
+		client = stun.NewUDPClient()
+	default:
+		log.Fatalf("stun: unknown network %s", network)
+	}
+
 	var err error
+	var addrs []netip.AddrPort
+
+	for _, s := range servers {
+		switch *network {
+		case "tcp":
+			var taddr *net.TCPAddr
+			taddr, err = net.ResolveTCPAddr("tcp", s)
+			if err != nil {
+				log.Fatalf("stun: failed to resolve tcp address: %w", err)
+			}
+
+			addrs = append(addrs, taddr.AddrPort())
+
+		case "udp":
+			var uaddr *net.UDPAddr
+			uaddr, err = net.ResolveUDPAddr("udp4", s)
+			if err != nil {
+				log.Fatalf("stun: failed to resolve udp address: %w", err)
+			}
+
+			addrs = append(addrs, uaddr.AddrPort())
+		}
+	}
 
 	switch *check {
 	case "binding":
 		var bindings []netip.AddrPort
-		bindings, err = stun.CheckBinding(*network, servers)
+		bindings, err = stun.BindingCheck(client, addrs)
 		if err != nil {
 			break
 		}
 
 		for i, binding := range bindings {
-			fmt.Printf("%-30s %v\n", servers[i], binding)
+			fmt.Printf("%-30v %v\n", servers[i], binding)
 		}
 
 	default:

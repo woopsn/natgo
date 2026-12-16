@@ -25,9 +25,13 @@ type Attribute struct {
 }
 
 const (
-	magicCookie        = 0x2112A442
-	messageTypeBinding = 0x0001
-	headerSize         = 20
+	magicCookie = 0x2112A442
+
+	BindingRequest  = 0x0001
+	BindingResponse = 0x0101
+	BindingError    = 0x0111
+
+	headerSize = 20
 
 	attrXORMappedAddress = 0x0020
 	familyIPv4           = 0x01
@@ -39,7 +43,7 @@ var ErrInvalidMessage = errors.New("stun: invalid message")
 // NewBindingRequest returns Binding Message with no attributes
 func NewBindingRequest() Message {
 	header := Message{
-		Type:        messageTypeBinding,
+		Type:        BindingRequest,
 		Length:      0x0000,
 		MagicCookie: magicCookie,
 	}

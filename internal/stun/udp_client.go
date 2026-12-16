@@ -32,6 +32,14 @@ func (client *UDPClient) Open(addr netip.AddrPort) error {
 	return nil
 }
 
+func (client *UDPClient) LocalAddr() netip.AddrPort {
+	if client.Connection == nil {
+		return netip.AddrPort{}
+	}
+
+	return client.Connection.LocalAddr().(*net.UDPAddr).AddrPort()
+}
+
 func (client *UDPClient) Close() error {
 	if client.Connection == nil {
 		return nil

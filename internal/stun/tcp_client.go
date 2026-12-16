@@ -59,6 +59,14 @@ func (client *TCPClient) Open(addr netip.AddrPort) error {
 	return nil
 }
 
+func (client *TCPClient) LocalAddr() netip.AddrPort {
+	if client.Connection == nil {
+		return netip.AddrPort{}
+	}
+
+	return client.Connection.LocalAddr().(*net.TCPAddr).AddrPort()
+}
+
 func (client *TCPClient) Close() error {
 	if client.Connection == nil {
 		return nil
