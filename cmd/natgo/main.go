@@ -9,7 +9,7 @@ import (
 	"net/netip"
 	"strings"
 
-	"natgo/internal/stun"
+	"github.com/woopsn/natgo/internal/stun"
 )
 
 func main() {

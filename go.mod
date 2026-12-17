@@ -1,4 +1,4 @@
-module natgo
+module github.com/woopsn/natgo
 
 go 1.26.8
 
