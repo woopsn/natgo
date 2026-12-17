@@ -14,11 +14,7 @@ import (
 
 func main() {
 	network := flag.String(
-		"network", "udp", "check transport mode (udp or tcp)",
-	)
-
-	check := flag.String(
-		"check", "binding", "check to run",
+		"network", "udp", "transport mode (udp or tcp)",
 	)
 
 	serverOpts := flag.String(
@@ -71,47 +67,29 @@ func main() {
 		}
 	}
 
-	var probe stun.Probe
-
-	switch *check {
-	case "binding":
-		probe, err = stun.BindingCheck(client, addrs)
-		if err != nil {
-			break
-		}
-
-		for _, server := range addrs {
-			fmt.Printf("%-30v %v\n", server, probe[server])
-		}
-
-	case "probe":
-		var probe stun.Probe
-		var mapping stun.Mapping
-		probe, mapping, err = stun.ProbeCheck(client, addrs)
-		if err != nil {
-			break
-		}
-
-		for i, server := range addrs {
-			fmt.Printf("%-30v %-36v %v\n", servers[i], server, probe[server])
-		}
-
-		switch mapping {
-		case stun.EIMapping:
-			fmt.Printf("mapping: endpoint-independent\n")
-		case stun.ADMapping:
-			fmt.Printf("mapping: address-dependent\n")
-		case stun.APDMapping:
-			fmt.Printf("mapping: address-port-dependent\n")
-		default:
-			fmt.Printf("mapping: unknown\n")
-		}
-
-	default:
-		log.Fatalf("unsupported check %s", *check)
+	var probe map[netip.AddrPort]netip.AddrPort
+	probe, err = stun.Probe(client, addrs)
+	if err != nil {
+		log.Fatalf("stun: fatal error (%v)", err)
 	}
 
+	for i, server := range addrs {
+		fmt.Printf("%-30v %-36v %v\n", servers[i], server, probe[server])
+	}
+
+	mapping, err := stun.ClassifyProbe(probe)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("stun: fatal error (%v)", err)
+	}
+
+	switch mapping {
+	case stun.EIMapping:
+		fmt.Printf("mapping: endpoint-independent\n")
+	case stun.ADMapping:
+		fmt.Printf("mapping: address-dependent\n")
+	case stun.APDMapping:
+		fmt.Printf("mapping: address-port-dependent\n")
+	default:
+		fmt.Printf("mapping: unknown\n")
 	}
 }
