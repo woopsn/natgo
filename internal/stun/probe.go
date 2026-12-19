@@ -7,9 +7,10 @@ import (
 	"slices"
 )
 
+// Mapping is a NAT's mapping behavior, as defined in RFC 4787 §4.1.
 type Mapping int
 
-// RFC 4787 4.1
+// Mapping behaviors.
 const (
 	UnknownMapping Mapping = iota // too few servers to tell
 	EIMapping                     // Endpoint-Independent Mapping
@@ -17,6 +18,7 @@ const (
 	APDMapping                    // Address and Port-Dependent Mapping
 )
 
+// String returns a lowercase name for m, such as "endpoint-independent".
 func (m Mapping) String() string {
 	switch m {
 	case EIMapping:
@@ -30,6 +32,8 @@ func (m Mapping) String() string {
 	}
 }
 
+// Probe gets a binding from each server in turn and returns the mapped
+// address each one reported, keyed by server.
 func Probe(client Client, servers []netip.AddrPort) (map[netip.AddrPort]netip.AddrPort, error) {
 	probe := make(map[netip.AddrPort]netip.AddrPort)
 
@@ -45,9 +49,12 @@ func Probe(client Client, servers []netip.AddrPort) (map[netip.AddrPort]netip.Ad
 	return probe, nil
 }
 
+// ClassifyProbe infers the NAT's mapping behavior from the result of Probe.
+// It returns an error for fewer than two servers, and UnknownMapping when the
+// servers cannot tell the behaviors apart.
 func ClassifyProbe(probe map[netip.AddrPort]netip.AddrPort) (Mapping, error) {
 	if len(probe) < 2 {
-		return UnknownMapping, errors.New("stun: probe error (not enough servers)")
+		return UnknownMapping, errors.New("stun: need at least two servers to classify")
 	}
 
 	probeByServerIP := make(map[netip.Addr][]netip.AddrPort)
@@ -74,12 +81,14 @@ func ClassifyProbe(probe map[netip.AddrPort]netip.AddrPort) (Mapping, error) {
 
 	addr0 := slices.Collect(maps.Values(probe))[0]
 	for _, addr := range probe {
-		if addr != addr0 && multiPort {
+		if addr == addr0 {
+			continue
+		}
+		if multiPort {
 			// => mapped address depends on server ip, but (per above) not port
 			return ADMapping, nil
-		} else if addr != addr0 {
-			return UnknownMapping, nil
 		}
+		return UnknownMapping, nil
 	}
 
 	if multiIP {

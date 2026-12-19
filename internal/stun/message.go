@@ -8,6 +8,7 @@ import (
 	"net/netip"
 )
 
+// A Message is a STUN message: a 20-byte header followed by attributes.
 type Message struct {
 	Type          uint16
 	Length        uint16
@@ -15,15 +16,17 @@ type Message struct {
 	TransactionID [12]byte
 	Attributes    []Attribute
 
-	// off-wire metadata
+	// Peer is where the message is sent to or came from. It is not encoded.
 	Peer netip.AddrPort
 }
 
+// An Attribute is one STUN attribute. Value is unpadded.
 type Attribute struct {
 	Type  uint16
 	Value []byte
 }
 
+// Message types (RFC 8489 §5).
 const (
 	magicCookie = 0x2112A442
 
@@ -52,24 +55,27 @@ func NewBindingRequest() Message {
 	return header
 }
 
-func (message *Message) AppendAttribute(a Attribute) {
-	message.Attributes = append(message.Attributes, a)
+// AppendAttribute adds a to the end of the message's attributes.
+func (m *Message) AppendAttribute(a Attribute) {
+	m.Attributes = append(m.Attributes, a)
 }
 
-func (message *Message) Encode() []byte {
-	message.Length = 0
-	for _, a := range message.Attributes {
+// Encode returns the message in wire format, padding each attribute to a
+// multiple of 4 bytes. It sets m.Length to match.
+func (m *Message) Encode() []byte {
+	m.Length = 0
+	for _, a := range m.Attributes {
 		paddedAttrLen := (len(a.Value) + 3) &^ 3
-		message.Length += uint16(4 + paddedAttrLen)
+		m.Length += uint16(4 + paddedAttrLen)
 	}
 
-	buf := make([]byte, 0, headerSize+message.Length)
-	buf = binary.BigEndian.AppendUint16(buf, message.Type)
-	buf = binary.BigEndian.AppendUint16(buf, message.Length)
-	buf = binary.BigEndian.AppendUint32(buf, message.MagicCookie)
-	buf = append(buf, message.TransactionID[:]...)
+	buf := make([]byte, 0, headerSize+m.Length)
+	buf = binary.BigEndian.AppendUint16(buf, m.Type)
+	buf = binary.BigEndian.AppendUint16(buf, m.Length)
+	buf = binary.BigEndian.AppendUint32(buf, m.MagicCookie)
+	buf = append(buf, m.TransactionID[:]...)
 
-	for _, a := range message.Attributes {
+	for _, a := range m.Attributes {
 		paddedAttrLen := (len(a.Value) + 3) &^ 3
 		buf = binary.BigEndian.AppendUint16(buf, a.Type)
 		buf = binary.BigEndian.AppendUint16(buf, uint16(len(a.Value))) // Attribute length field is unpadded
@@ -80,13 +86,14 @@ func (message *Message) Encode() []byte {
 	return buf
 }
 
+// DecodeHeader decodes the 20-byte header at the start of buf, without
+// checking it or reading attributes. Use Decode for a whole message.
 func DecodeHeader(buf []byte) (Message, error) {
-	var message Message
-
 	if len(buf) < headerSize {
-		return message, ErrInvalidMessage
+		return Message{}, ErrInvalidMessage
 	}
 
+	var message Message
 	message.Type = binary.BigEndian.Uint16(buf[0:2])
 	message.Length = binary.BigEndian.Uint16(buf[2:4])
 	message.MagicCookie = binary.BigEndian.Uint32(buf[4:8])
@@ -95,27 +102,28 @@ func DecodeHeader(buf []byte) (Message, error) {
 	return message, nil
 }
 
+// Decode decodes and checks a whole STUN message, which must fill buf
+// exactly. Its errors wrap ErrInvalidMessage.
 func Decode(buf []byte) (Message, error) {
 	message, err := DecodeHeader(buf)
-
 	if err != nil {
-		return message, err
+		return Message{}, err
 	}
 
-	if (message.Type & 0xC000) != 0 {
-		return message, fmt.Errorf("%w: invalid type %x", ErrInvalidMessage, message.Type)
+	if message.Type&0xC000 != 0 {
+		return Message{}, fmt.Errorf("%w: invalid type %x", ErrInvalidMessage, message.Type)
 	}
 
 	if message.MagicCookie != magicCookie {
-		return message, fmt.Errorf("%w: bad magic cookie %x", ErrInvalidMessage, message.MagicCookie)
+		return Message{}, fmt.Errorf("%w: bad magic cookie %x", ErrInvalidMessage, message.MagicCookie)
 	}
 
-	if (message.Length & 0x03) != 0 {
-		return message, fmt.Errorf("%w: message length %d is unpadded", ErrInvalidMessage, message.Length)
+	if message.Length&0x03 != 0 {
+		return Message{}, fmt.Errorf("%w: message length %d is unpadded", ErrInvalidMessage, message.Length)
 	}
 
 	if headerSize+int(message.Length) != len(buf) {
-		return message, fmt.Errorf("%w: message length mismatch (%d vs %d)", ErrInvalidMessage, message.Length, len(buf))
+		return Message{}, fmt.Errorf("%w: message length mismatch (%d vs %d)", ErrInvalidMessage, message.Length, len(buf))
 	}
 
 	data := buf[headerSize:]
@@ -126,7 +134,7 @@ func Decode(buf []byte) (Message, error) {
 		paddedAttrLen := (l + 3) &^ 3
 
 		if len(data) < 4+paddedAttrLen {
-			return message, fmt.Errorf("%w: message not long enough for attribute", ErrInvalidMessage)
+			return Message{}, fmt.Errorf("%w: message not long enough for attribute", ErrInvalidMessage)
 		}
 
 		attribute := Attribute{Type: t, Value: data[4 : 4+l]}
@@ -139,9 +147,10 @@ func Decode(buf []byte) (Message, error) {
 	return message, nil
 }
 
-func (message *Message) MappedAddress() (netip.AddrPort, error) {
-	buf, port, err := message.mappedAddress()
-
+// MappedAddress returns the address in the message's XOR-MAPPED-ADDRESS
+// attribute, or the zero AddrPort if the message has none.
+func (m *Message) MappedAddress() (netip.AddrPort, error) {
+	buf, port, err := m.mappedAddress()
 	if err != nil {
 		return netip.AddrPort{}, err
 	}
@@ -150,21 +159,22 @@ func (message *Message) MappedAddress() (netip.AddrPort, error) {
 		return netip.AddrPort{}, nil
 	}
 
-	ip, parsed := netip.AddrFromSlice(buf)
-
-	if !parsed {
+	ip, ok := netip.AddrFromSlice(buf)
+	if !ok {
 		return netip.AddrPort{}, errors.New("stun: invalid address attribute")
 	}
 
 	return netip.AddrPortFrom(ip, port), nil
 }
 
-// See rfc8489 14.2
-func (message *Message) mappedAddress() ([]byte, uint16, error) {
+// mappedAddress returns the address bytes and port in the message's
+// XOR-MAPPED-ADDRESS attribute, or nil if the message has none. See RFC 8489
+// §14.2.
+func (m *Message) mappedAddress() ([]byte, uint16, error) {
 	var attr *Attribute
-	for i := range message.Attributes {
-		if message.Attributes[i].Type == attrXORMappedAddress {
-			attr = &message.Attributes[i]
+	for i := range m.Attributes {
+		if m.Attributes[i].Type == attrXORMappedAddress {
+			attr = &m.Attributes[i]
 			break
 		}
 	}
@@ -184,15 +194,16 @@ func (message *Message) mappedAddress() ([]byte, uint16, error) {
 		return nil, 0, fmt.Errorf("stun: XOR-MAPPED-ADDRESS attribute has invalid length (%d)", len(attr.Value))
 	}
 
-	var addr []byte
-	var key []byte = binary.BigEndian.AppendUint32(nil, magicCookie)
+	key := binary.BigEndian.AppendUint32(nil, magicCookie)
 
-	if family == familyIPv4 {
+	var addr []byte
+	switch family {
+	case familyIPv4:
 		addr = make([]byte, 4)
-	} else if family == familyIPv6 {
-		key = append(key, message.TransactionID[:]...)
+	case familyIPv6:
+		key = append(key, m.TransactionID[:]...)
 		addr = make([]byte, 16)
-	} else {
+	default:
 		return nil, 0, fmt.Errorf("%w: unknown network family", ErrInvalidMessage)
 	}
 

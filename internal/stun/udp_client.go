@@ -9,17 +9,22 @@ import (
 	"time"
 )
 
+// A UDPClient is a Client that sends every message from one UDP socket and
+// retransmits requests as RFC 8489 §6.2.1 describes.
 type UDPClient struct {
 	Connection *net.UDPConn
 	RTO        time.Duration // initial retransmission timeout (500ms if zero)
 }
 
+// NewUDPClient returns a UDPClient with the default RTO.
 func NewUDPClient() *UDPClient {
 	return &UDPClient{}
 }
 
-func (client *UDPClient) Open(addr netip.AddrPort) error {
-	if client.Connection != nil {
+// Open opens the client's socket if it is not open already. The socket is
+// not connected, so addr is unused: each message goes to its Peer.
+func (c *UDPClient) Open(addr netip.AddrPort) error {
+	if c.Connection != nil {
 		return nil
 	}
 
@@ -28,51 +33,57 @@ func (client *UDPClient) Open(addr netip.AddrPort) error {
 		return fmt.Errorf("stun: listen: %w", err)
 	}
 
-	client.Connection = conn
+	c.Connection = conn
 	return nil
 }
 
-func (client *UDPClient) LocalAddr() netip.AddrPort {
-	if client.Connection == nil {
+// LocalAddr returns the local address of the socket, or the zero AddrPort if
+// it is not open.
+func (c *UDPClient) LocalAddr() netip.AddrPort {
+	if c.Connection == nil {
 		return netip.AddrPort{}
 	}
 
-	return client.Connection.LocalAddr().(*net.UDPAddr).AddrPort()
+	return c.Connection.LocalAddr().(*net.UDPAddr).AddrPort()
 }
 
-func (client *UDPClient) Close() error {
-	if client.Connection == nil {
+// Close closes the socket, if it is open.
+func (c *UDPClient) Close() error {
+	if c.Connection == nil {
 		return nil
 	}
 
-	if err := client.Connection.Close(); err != nil {
+	if err := c.Connection.Close(); err != nil {
 		return err
 	}
 
-	client.Connection = nil
+	c.Connection = nil
 	return nil
 }
 
-func (client *UDPClient) SendMessage(message Message) error {
-	if client.Connection == nil {
-		return errors.New("stun: client must open connection")
+// SendMessage sends message to message.Peer.
+func (c *UDPClient) SendMessage(message Message) error {
+	if c.Connection == nil {
+		return ErrNotOpen
 	}
 
-	if _, err := client.Connection.WriteToUDPAddrPort(message.Encode(), message.Peer); err != nil {
+	if _, err := c.Connection.WriteToUDPAddrPort(message.Encode(), message.Peer); err != nil {
 		return fmt.Errorf("stun: socket write failed: %w", err)
 	}
 
 	return nil
 }
 
-func (client *UDPClient) ReceiveMessage() (Message, error) {
-	if client.Connection == nil {
-		return Message{}, errors.New("stun: client must open connection")
+// ReceiveMessage reads one datagram and decodes it. message.Peer is set to
+// the sender.
+func (c *UDPClient) ReceiveMessage() (Message, error) {
+	if c.Connection == nil {
+		return Message{}, ErrNotOpen
 	}
 
 	buf := make([]byte, 1500)
 
-	n, addr, err := client.Connection.ReadFromUDPAddrPort(buf)
+	n, addr, err := c.Connection.ReadFromUDPAddrPort(buf)
 	if err != nil {
 		return Message{}, fmt.Errorf("stun: read: %w", err)
 	}
@@ -87,27 +98,33 @@ func (client *UDPClient) ReceiveMessage() (Message, error) {
 	return resp, nil
 }
 
-func (client *UDPClient) SendMessageAndReceive(message Message) (Message, error) {
-	rto := client.RTO
+// SendMessageAndReceive sends message, retransmitting with exponential
+// backoff, until a response with the same transaction ID arrives. It skips
+// datagrams that fail to decode or belong to other transactions.
+func (c *UDPClient) SendMessageAndReceive(message Message) (Message, error) {
+	const (
+		rc = 7  // requests to send (Rc)
+		rm = 16 // final wait, in RTOs (Rm)
+	)
+
+	rto := c.RTO
 	if rto == 0 {
 		rto = 500 * time.Millisecond
 	}
 
 	wait := rto
-	rc := 7
-	rm := 16
 
 	for tx := 1; tx <= rc; tx++ {
-		err := client.SendMessage(message)
+		err := c.SendMessage(message)
 		if err != nil {
 			return Message{}, err
 		}
 
 		if tx < rc {
-			err = client.Connection.SetReadDeadline(time.Now().Add(wait))
+			err = c.Connection.SetReadDeadline(time.Now().Add(wait))
 		} else {
 			// final deadline
-			err = client.Connection.SetReadDeadline(time.Now().Add(time.Duration(rm) * rto))
+			err = c.Connection.SetReadDeadline(time.Now().Add(rm * rto))
 		}
 
 		if err != nil {
@@ -115,14 +132,16 @@ func (client *UDPClient) SendMessageAndReceive(message Message) (Message, error)
 		}
 
 		for {
-			response, err := client.ReceiveMessage()
+			response, err := c.ReceiveMessage()
 			if errors.Is(err, os.ErrDeadlineExceeded) {
 				wait *= 2
 				break
-			} else if errors.Is(err, ErrInvalidMessage) {
+			}
+			if errors.Is(err, ErrInvalidMessage) {
 				continue // packet failed to decode, ignore
-			} else if err != nil {
-				return Message{}, fmt.Errorf("stun: failed to receive message: %w", err)
+			}
+			if err != nil {
+				return Message{}, err
 			}
 
 			if response.TransactionID != message.TransactionID {

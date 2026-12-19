@@ -1,4 +1,4 @@
-// natgo classifies the NAT between this host and the internet - see README.md
+// Natgo classifies the NAT between this host and the internet. See README.md.
 package main
 
 import (
@@ -13,6 +13,9 @@ import (
 )
 
 func main() {
+	log.SetFlags(0)
+	log.SetPrefix("natgo: ")
+
 	network := flag.String(
 		"network", "udp", "transport mode (udp or tcp)",
 	)
@@ -23,10 +26,13 @@ func main() {
 
 	flag.Parse()
 
-	if *serverOpts == "" && *network == "tcp" {
-		*serverOpts = "stun.nextcloud.com:443,stun.signalwire.com:3478"
-	} else if *serverOpts == "" && *network == "udp" {
-		*serverOpts = "stun.l.google.com:19302,stun.cloudflare.com:53,stun.cloudflare.com:3478"
+	if *serverOpts == "" {
+		switch *network {
+		case "tcp":
+			*serverOpts = "stun.nextcloud.com:443,stun.signalwire.com:3478"
+		case "udp":
+			*serverOpts = "stun.l.google.com:19302,stun.cloudflare.com:53,stun.cloudflare.com:3478"
+		}
 	}
 
 	servers := strings.Split(*serverOpts, ",")
@@ -38,39 +44,35 @@ func main() {
 	case "udp":
 		client = stun.NewUDPClient()
 	default:
-		log.Fatalf("stun: unknown network %s", *network)
+		log.Fatalf("unknown network %q", *network)
 	}
 	defer client.Close()
 
-	var err error
 	var addrs []netip.AddrPort
 
 	for _, s := range servers {
 		switch *network {
 		case "tcp":
-			var taddr *net.TCPAddr
-			taddr, err = net.ResolveTCPAddr("tcp", s)
+			taddr, err := net.ResolveTCPAddr("tcp", s)
 			if err != nil {
-				log.Fatalf("stun: failed to resolve tcp address: %v", err)
+				log.Fatalf("resolve tcp address: %v", err)
 			}
 
 			addrs = append(addrs, taddr.AddrPort())
 
 		case "udp":
-			var uaddr *net.UDPAddr
-			uaddr, err = net.ResolveUDPAddr("udp4", s)
+			uaddr, err := net.ResolveUDPAddr("udp4", s)
 			if err != nil {
-				log.Fatalf("stun: failed to resolve udp address: %v", err)
+				log.Fatalf("resolve udp address: %v", err)
 			}
 
 			addrs = append(addrs, uaddr.AddrPort())
 		}
 	}
 
-	var probe map[netip.AddrPort]netip.AddrPort
-	probe, err = stun.Probe(client, addrs)
+	probe, err := stun.Probe(client, addrs)
 	if err != nil {
-		log.Fatalf("stun: fatal error (%v)", err)
+		log.Fatalf("probe: %v", err)
 	}
 
 	for i, server := range addrs {
@@ -79,7 +81,7 @@ func main() {
 
 	mapping, err := stun.ClassifyProbe(probe)
 	if err != nil {
-		log.Fatalf("stun: fatal error (%v)", err)
+		log.Fatalf("classify: %v", err)
 	}
 
 	fmt.Println("mapping:", mapping)

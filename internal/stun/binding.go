@@ -2,14 +2,17 @@ package stun
 
 import (
 	"errors"
+	"fmt"
 	"net/netip"
 )
 
+// A Binding is a client's local address and the address a STUN server saw it as.
 type Binding struct {
 	Local  netip.AddrPort
 	Mapped netip.AddrPort
 }
 
+// GetBinding opens client to server, sends a Binding request and returns the binding.
 func GetBinding(client Client, server netip.AddrPort) (Binding, error) {
 	if err := client.Open(server); err != nil {
 		return Binding{}, err
@@ -24,7 +27,7 @@ func GetBinding(client Client, server netip.AddrPort) (Binding, error) {
 	}
 
 	if response.Type != BindingResponse {
-		return Binding{}, errors.New("stun: bind error (server failure)")
+		return Binding{}, fmt.Errorf("stun: binding failed: response type %#06x", response.Type)
 	}
 
 	mapped, err := response.MappedAddress()
@@ -33,7 +36,7 @@ func GetBinding(client Client, server netip.AddrPort) (Binding, error) {
 	}
 
 	if !mapped.IsValid() {
-		return Binding{}, errors.New("stun: bind error (invalid mapped address)")
+		return Binding{}, errors.New("stun: binding response has no mapped address")
 	}
 
 	binding := Binding{Local: client.LocalAddr(), Mapped: mapped}

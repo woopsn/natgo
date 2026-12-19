@@ -14,19 +14,23 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// A TCPClient is a Client that opens a new TCP connection for each server,
+// always from the same local port.
 type TCPClient struct {
 	Connection *net.TCPConn
-	Ti         time.Duration // ReceiveMessage timeout (39.5s if zero)
+	Ti         time.Duration // SendMessageAndReceive timeout (39.5s if zero)
 	LocalPort  uint16
 }
 
+// NewTCPClient returns a TCPClient that connects from local port 9298.
 func NewTCPClient() *TCPClient {
 	return &TCPClient{LocalPort: 9298}
 }
 
-func (client *TCPClient) Open(addr netip.AddrPort) error {
-	if client.Connection != nil {
-		if err := client.Close(); err != nil {
+// Open closes any current connection and connects to addr from c.LocalPort.
+func (c *TCPClient) Open(addr netip.AddrPort) error {
+	if c.Connection != nil {
+		if err := c.Close(); err != nil {
 			return err
 		}
 	}
@@ -34,10 +38,10 @@ func (client *TCPClient) Open(addr netip.AddrPort) error {
 	// set SO_REUSEADDR to use same port for every Open
 	dialer := net.Dialer{
 		Timeout:   5 * time.Second,
-		LocalAddr: &net.TCPAddr{Port: int(client.LocalPort)},
-		Control: func(network, address string, c syscall.RawConn) error {
+		LocalAddr: &net.TCPAddr{Port: int(c.LocalPort)},
+		Control: func(network, address string, raw syscall.RawConn) error {
 			var serr error
-			err := c.Control(func(fd uintptr) {
+			err := raw.Control(func(fd uintptr) {
 				serr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1)
 				if serr == nil {
 					serr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, unix.SO_REUSEPORT, 1)
@@ -55,68 +59,66 @@ func (client *TCPClient) Open(addr netip.AddrPort) error {
 		return fmt.Errorf("stun: dial: %w", err)
 	}
 
-	client.Connection = conn.(*net.TCPConn)
+	c.Connection = conn.(*net.TCPConn)
 	return nil
 }
 
-func (client *TCPClient) LocalAddr() netip.AddrPort {
-	if client.Connection == nil {
+// LocalAddr returns the local address of the connection, or the zero
+// AddrPort if there is none.
+func (c *TCPClient) LocalAddr() netip.AddrPort {
+	if c.Connection == nil {
 		return netip.AddrPort{}
 	}
 
-	return client.Connection.LocalAddr().(*net.TCPAddr).AddrPort()
+	return c.Connection.LocalAddr().(*net.TCPAddr).AddrPort()
 }
 
-func (client *TCPClient) Close() error {
-	if client.Connection == nil {
+// Close closes the connection, if there is one.
+func (c *TCPClient) Close() error {
+	if c.Connection == nil {
 		return nil
 	}
 
-	if err := client.Connection.Close(); err != nil {
+	if err := c.Connection.Close(); err != nil {
 		return err
 	}
 
-	client.Connection = nil
+	c.Connection = nil
 	return nil
 }
 
-func (client *TCPClient) SendMessage(message Message) error {
-	if client.Connection == nil {
-		return errors.New("stun: client must open connection")
+// SendMessage writes message to the connection. message.Peer is ignored.
+func (c *TCPClient) SendMessage(message Message) error {
+	if c.Connection == nil {
+		return ErrNotOpen
 	}
 
-	data := message.Encode()
-
-	_, err := client.Connection.Write(data)
-	if err != nil {
+	if _, err := c.Connection.Write(message.Encode()); err != nil {
 		return fmt.Errorf("stun: socket write failed: %w", err)
 	}
 
 	return nil
 }
 
-func (client *TCPClient) ReceiveMessage() (Message, error) {
-	if client.Connection == nil {
-		return Message{}, errors.New("stun: client must open connection")
+// ReceiveMessage reads one message from the connection, using the header's
+// length field to find where it ends.
+func (c *TCPClient) ReceiveMessage() (Message, error) {
+	if c.Connection == nil {
+		return Message{}, ErrNotOpen
 	}
 
 	header := make([]byte, headerSize)
-
-	_, err := io.ReadFull(client.Connection, header)
-	if err != nil {
+	if _, err := io.ReadFull(c.Connection, header); err != nil {
 		return Message{}, fmt.Errorf("stun: read: %w", err)
 	}
 
 	message, err := DecodeHeader(header)
-
 	if err != nil {
 		return Message{}, err
 	}
 
 	body := make([]byte, message.Length)
-
-	_, err = io.ReadFull(client.Connection, body)
-	if err != nil {
+	if _, err := io.ReadFull(c.Connection, body); err != nil {
 		return Message{}, fmt.Errorf("stun: read: %w", err)
 	}
 
@@ -125,32 +127,34 @@ func (client *TCPClient) ReceiveMessage() (Message, error) {
 		return Message{}, err
 	}
 
-	resp.Peer = client.Connection.RemoteAddr().(*net.TCPAddr).AddrPort()
+	resp.Peer = c.Connection.RemoteAddr().(*net.TCPAddr).AddrPort()
 
 	return resp, nil
 }
 
-func (client *TCPClient) SendMessageAndReceive(message Message) (Message, error) {
-	err := client.SendMessage(message)
-	if err != nil {
+// SendMessageAndReceive sends message and waits up to c.Ti for the response.
+// On a timeout the error wraps os.ErrDeadlineExceeded.
+func (c *TCPClient) SendMessageAndReceive(message Message) (Message, error) {
+	if err := c.SendMessage(message); err != nil {
 		return Message{}, err
 	}
 
-	ti := client.Ti
+	ti := c.Ti
 
 	if ti == 0 {
 		ti = 39500 * time.Millisecond
 	}
 
-	if err := client.Connection.SetReadDeadline(time.Now().Add(ti)); err != nil {
+	if err := c.Connection.SetReadDeadline(time.Now().Add(ti)); err != nil {
 		return Message{}, fmt.Errorf("stun: failed to set socket timeout: %w", err)
 	}
 
-	response, err := client.ReceiveMessage()
-	if errors.Is(err, os.ErrDeadlineExceeded) {
-		return Message{}, fmt.Errorf("stun: response timed out: %w", err)
-	} else if err != nil {
-		return Message{}, fmt.Errorf("stun: receive error: %w", err)
+	response, err := c.ReceiveMessage()
+	switch {
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		return Message{}, fmt.Errorf("stun: no response within %v: %w", ti, os.ErrDeadlineExceeded)
+	case err != nil:
+		return Message{}, err
 	}
 
 	if response.TransactionID != message.TransactionID {
