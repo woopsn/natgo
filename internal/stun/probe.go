@@ -17,6 +17,19 @@ const (
 	APDMapping                    // Address and Port-Dependent Mapping
 )
 
+func (m Mapping) String() string {
+	switch m {
+	case EIMapping:
+		return "endpoint-independent"
+	case ADMapping:
+		return "address-dependent"
+	case APDMapping:
+		return "address-port-dependent"
+	default:
+		return "unknown"
+	}
+}
+
 func Probe(client Client, servers []netip.AddrPort) (map[netip.AddrPort]netip.AddrPort, error) {
 	probe := make(map[netip.AddrPort]netip.AddrPort)
 

@@ -82,14 +82,5 @@ func main() {
 		log.Fatalf("stun: fatal error (%v)", err)
 	}
 
-	switch mapping {
-	case stun.EIMapping:
-		fmt.Printf("mapping: endpoint-independent\n")
-	case stun.ADMapping:
-		fmt.Printf("mapping: address-dependent\n")
-	case stun.APDMapping:
-		fmt.Printf("mapping: address-port-dependent\n")
-	default:
-		fmt.Printf("mapping: unknown\n")
-	}
+	fmt.Println("mapping:", mapping)
 }
